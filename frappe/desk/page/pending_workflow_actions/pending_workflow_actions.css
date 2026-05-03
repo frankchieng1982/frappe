@@ -1,0 +1,91 @@
+.pending-approvals-container {
+	max-width: 1200px;
+	margin: 0 auto;
+}
+
+.pending-approvals-container .page-description {
+	font-size: 1rem;
+}
+
+.pending-approvals-container .section-title {
+	font-size: 1.1rem;
+	font-weight: 600;
+	color: var(--text-color);
+}
+
+.pending-approvals-container .approval-card {
+	transition: all 0.2s ease;
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-lg);
+}
+
+.pending-approvals-container .approval-card:hover {
+	box-shadow: var(--shadow-md);
+	transform: translateY(-1px);
+	cursor: pointer;
+}
+
+.pending-approvals-container .approval-card .card-body {
+	padding: 1.25rem;
+}
+
+.pending-approvals-container .doc-title {
+	font-size: 1rem;
+	margin-bottom: 0.25rem;
+}
+
+.pending-approvals-container .doc-title a {
+	color: var(--text-color);
+	text-decoration: none;
+}
+
+.pending-approvals-container .doc-title a:hover {
+	color: var(--primary-color);
+	text-decoration: underline;
+}
+
+.pending-approvals-container .doc-meta {
+	font-size: 0.85rem;
+	color: var(--text-muted);
+}
+
+.pending-approvals-container .workflow-state {
+	font-size: 0.8rem;
+	padding: 0.25rem 0.75rem;
+}
+
+.pending-approvals-container .actions-row {
+	margin-top: 0.75rem;
+}
+
+.pending-approvals-container .action-btn {
+	min-width: 80px;
+}
+
+.pending-approvals-container .view-doc-btn {
+	color: var(--text-muted);
+}
+
+.pending-approvals-container .view-doc-btn:hover {
+	color: var(--primary-color);
+}
+
+.pending-approvals-container .empty-state {
+	padding: 3rem 1rem;
+}
+
+.pending-approvals-container .empty-state .title {
+	font-size: 1.25rem;
+	font-weight: 600;
+	color: var(--text-color);
+	margin-bottom: 0.5rem;
+}
+
+.pending-approvals-container .empty-state .subtitle {
+	font-size: 0.95rem;
+	color: var(--text-muted);
+}
+
+.pending-approvals-container .null-state {
+	opacity: 0.6;
+}

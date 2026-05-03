@@ -175,6 +175,11 @@ frappe.ui.notifications = {
 	},
 
 	show_open_count_list(doctype) {
+		if (doctype === "Workflow Action") {
+			frappe.set_route("pending-workflow-actions");
+			return;
+		}
+
 		if (!frappe.ui.notifications.config) {
 			this.get_notification_config().then(() => {
 				this.route_to_list_with_filters(doctype);

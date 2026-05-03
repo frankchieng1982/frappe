@@ -546,3 +546,153 @@ def get_state_optional_field_value(workflow_name, state):
 	return frappe.get_cached_value(
 		"Workflow Document State", {"parent": workflow_name, "state": state}, "is_optional_state"
 	)
+
+
+@frappe.whitelist()
+def get_pending_workflow_actions(limit: int = 20):
+	"""Get pending workflow actions for current user with source document details.
+
+	Returns a list of workflow actions with:
+	- Reference document info (doctype, name, title)
+	- Workflow state
+	- Creation/modification time
+	- Document owner
+	- Possible actions
+	"""
+	user = frappe.session.user
+	roles = frappe.get_roles(user)
+
+	WorkflowAction = DocType("Workflow Action")
+	WorkflowActionPermittedRole = DocType("Workflow Action Permitted Role")
+
+	query = (
+		frappe.qb.from_(WorkflowAction)
+		.join(WorkflowActionPermittedRole)
+		.on(WorkflowAction.name == WorkflowActionPermittedRole.parent)
+		.select(
+			WorkflowAction.name,
+			WorkflowAction.reference_doctype,
+			WorkflowAction.reference_name,
+			WorkflowAction.workflow_state,
+			WorkflowAction.status,
+			WorkflowAction.creation,
+			WorkflowAction.modified,
+			WorkflowActionPermittedRole.role,
+		)
+		.where(
+			(WorkflowAction.status == "Open")
+			& (WorkflowActionPermittedRole.role.isin(roles))
+		)
+		.orderby(WorkflowAction.creation, order=frappe.qb.desc)
+		.limit(limit)
+	)
+
+	workflow_actions = query.run(as_dict=True)
+
+	seen_actions = set()
+	unique_actions = []
+	for action in workflow_actions:
+		action_key = (action.reference_doctype, action.reference_name)
+		if action_key not in seen_actions:
+			seen_actions.add(action_key)
+			unique_actions.append(action)
+
+	result = []
+	for action in unique_actions:
+		doc_info = get_document_info(action.reference_doctype, action.reference_name)
+		action_info = {
+			"name": action.name,
+			"reference_doctype": action.reference_doctype,
+			"reference_name": action.reference_name,
+			"workflow_state": action.workflow_state,
+			"permitted_role": action.role,
+			"creation": action.creation,
+			"modified": action.modified,
+			"doc_title": doc_info.get("title"),
+			"doc_owner": doc_info.get("owner"),
+			"doc_creation": doc_info.get("creation"),
+			"doc_modified": doc_info.get("modified"),
+			"possible_actions": get_possible_actions(action.reference_doctype, action.reference_name),
+			"form_link": frappe.utils.get_url_to_form(action.reference_doctype, action.reference_name),
+		}
+		result.append(action_info)
+
+	return result
+
+
+def get_document_info(doctype: str, docname: str):
+	"""Get document info including title, owner, and timestamps."""
+	try:
+		meta = frappe.get_meta(doctype)
+		title_field = meta.get_title_field()
+
+		fields = ["name", "owner", "creation", "modified"]
+		if title_field and title_field != "name":
+			fields.append(title_field)
+
+		doc = frappe.db.get_value(doctype, docname, fields, as_dict=True)
+		if not doc:
+			return {"title": docname, "owner": None}
+
+		title = doc.get(title_field) if title_field and title_field != "name" else docname
+		if not title:
+			title = docname
+
+		return {
+			"title": str(title),
+			"owner": doc.get("owner"),
+			"creation": doc.get("creation"),
+			"modified": doc.get("modified"),
+		}
+	except Exception:
+		return {"title": docname, "owner": None}
+
+
+def get_possible_actions(doctype: str, docname: str):
+	"""Get possible workflow actions for a document."""
+	try:
+		from frappe.model.workflow import get_workflow_name, get_transitions
+
+		workflow_name = get_workflow_name(doctype)
+		if not workflow_name:
+			return []
+
+		doc = frappe.get_doc(doctype, docname)
+		transitions = get_transitions(doc)
+
+		user_roles = set(frappe.get_roles())
+		actions = []
+		for t in transitions:
+			if t.allowed in user_roles:
+				actions.append({
+					"action": t.action,
+					"allowed_role": t.allowed,
+					"next_state": t.next_state,
+				})
+
+		return actions
+	except Exception:
+		return []
+
+
+@frappe.whitelist()
+def get_pending_actions_count():
+	"""Get count of pending workflow actions for current user."""
+	user = frappe.session.user
+	roles = frappe.get_roles(user)
+
+	WorkflowAction = DocType("Workflow Action")
+	WorkflowActionPermittedRole = DocType("Workflow Action Permitted Role")
+
+	count = (
+		frappe.qb.from_(WorkflowAction)
+		.join(WorkflowActionPermittedRole)
+		.on(WorkflowAction.name == WorkflowActionPermittedRole.parent)
+		.select(frappe.fn.Count(WorkflowAction.name))
+		.where(
+			(WorkflowAction.status == "Open")
+			& (WorkflowActionPermittedRole.role.isin(roles))
+		)
+	).run()
+
+	return count[0][0] if count else 0

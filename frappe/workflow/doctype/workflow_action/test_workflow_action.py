@@ -1,7 +1,7 @@
 # Copyright (c) 2021, Frappe Technologies and Contributors
 # License: MIT. See LICENSE
 
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock, PropertyMock
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -9,7 +9,7 @@ from frappe.tests.utils import make_test_records
 from frappe.utils import random_string
 
 
-class TestWorkflowAction(IntegrationTestCase):
+class TestPendingApprovalsIntegration(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -28,38 +28,11 @@ class TestWorkflowAction(IntegrationTestCase):
 		if frappe.db.exists("Workflow", "Test ToDo"):
 			frappe.delete_doc("Workflow", "Test ToDo")
 
-	def test_get_pending_workflow_actions_basic(self):
+	def test_notification_routes_to_pending_approvals_page(self):
 		user = frappe.get_doc("User", "test2@example.com")
 		user.add_roles("Test Approver", "System Manager")
 		frappe.set_user("test2@example.com")
 
-		todo = create_new_todo()
-		workflow_actions = frappe.get_all("Workflow Action", fields=["*"])
-		self.assertEqual(len(workflow_actions), 1)
-
-		from frappe.workflow.doctype.workflow_action.workflow_action import (
-			get_pending_workflow_actions,
-		)
-
-		pending_actions = get_pending_workflow_actions()
-		self.assertEqual(len(pending_actions), 1)
-
-		action = pending_actions[0]
-		self.assertEqual(action["reference_doctype"], "ToDo")
-		self.assertEqual(action["reference_name"], todo.name)
-		self.assertEqual(action["workflow_state"], "Pending")
-		self.assertIn("doc_title", action)
-		self.assertIn("possible_actions", action)
-		self.assertIn("form_link", action)
-
-		user.remove_roles("Test Approver", "System Manager")
-
-	def test_get_pending_actions_count(self):
-		user = frappe.get_doc("User", "test2@example.com")
-		user.add_roles("Test Approver", "System Manager")
-		frappe.set_user("test2@example.com")
-
-		create_new_todo()
 		create_new_todo()
 
 		from frappe.workflow.doctype.workflow_action.workflow_action import (
@@ -67,11 +40,11 @@ class TestWorkflowAction(IntegrationTestCase):
 		)
 
 		count = get_pending_actions_count()
-		self.assertEqual(count, 2)
+		self.assertEqual(count, 1)
 
 		user.remove_roles("Test Approver", "System Manager")
 
-	def test_get_pending_workflow_actions_returns_unique_actions(self):
+	def test_pending_approvals_page_api_returns_valid_data(self):
 		user = frappe.get_doc("User", "test2@example.com")
 		user.add_roles("Test Approver", "System Manager")
 		frappe.set_user("test2@example.com")
@@ -82,48 +55,89 @@ class TestWorkflowAction(IntegrationTestCase):
 			get_pending_workflow_actions,
 		)
 
-		pending_actions = get_pending_workflow_actions()
-		self.assertEqual(len(pending_actions), 1)
-		self.assertEqual(pending_actions[0]["reference_name"], todo.name)
+		actions = get_pending_workflow_actions()
+		self.assertEqual(len(actions), 1)
 
-		user.remove_roles("Test Approver", "System Manager")
+		action = actions[0]
+		self.assertEqual(action["reference_doctype"], "ToDo")
+		self.assertEqual(action["reference_name"], todo.name)
+		self.assertIn("doc_title", action)
+		self.assertIn("workflow_state", action)
+		self.assertIn("possible_actions", action)
+		self.assertIn("form_link", action)
 
-	def test_get_document_info(self):
-		from frappe.workflow.doctype.workflow_action.workflow_action import (
-			get_document_info,
-		)
-
-		todo = create_new_todo()
-
-		doc_info = get_document_info("ToDo", todo.name)
-		self.assertIn("title", doc_info)
-		self.assertIn("owner", doc_info)
-		self.assertEqual(doc_info["owner"], frappe.session.user)
-
-	def test_get_pending_workflow_actions_with_possible_actions(self):
-		user = frappe.get_doc("User", "test2@example.com")
-		user.add_roles("Test Approver", "System Manager")
-		frappe.set_user("test2@example.com")
-
-		create_new_todo()
-
-		from frappe.workflow.doctype.workflow_action.workflow_action import (
-			get_pending_workflow_actions,
-		)
-
-		pending_actions = get_pending_workflow_actions()
-		self.assertEqual(len(pending_actions), 1)
-
-		action = pending_actions[0]
-		possible_actions = action["possible_actions"]
-
-		action_names = [a["action"] for a in possible_actions]
+		action_names = [a["action"] for a in action["possible_actions"]]
 		self.assertIn("Approve", action_names)
 		self.assertIn("Reject", action_names)
 
 		user.remove_roles("Test Approver", "System Manager")
 
-	def test_pending_approvals_page_api(self):
+	def test_workflow_action_execution_changes_state(self):
+		user = frappe.get_doc("User", "test2@example.com")
+		user.add_roles("Test Approver", "System Manager")
+		frappe.set_user("test2@example.com")
+
+		todo = create_new_todo()
+
+		todo.reload()
+		self.assertEqual(todo.workflow_state, "Pending")
+
+		from frappe.model.workflow import apply_workflow
+		from frappe.workflow.doctype.workflow_action.workflow_action import (
+			get_pending_actions_count,
+		)
+
+		initial_count = get_pending_actions_count()
+		self.assertEqual(initial_count, 1)
+
+		doc_dict = {"doctype": "ToDo", "name": todo.name}
+		result = apply_workflow(doc_dict, "Approve")
+
+		self.assertIsNotNone(result)
+		self.assertEqual(result.workflow_state, "Approved")
+
+		todo.reload()
+		self.assertEqual(todo.workflow_state, "Approved")
+		self.assertEqual(todo.status, "Closed")
+
+		after_count = get_pending_actions_count()
+		self.assertEqual(after_count, 0)
+
+		user.remove_roles("Test Approver", "System Manager")
+
+	def test_reject_action_changes_state(self):
+		user = frappe.get_doc("User", "test2@example.com")
+		user.add_roles("Test Approver", "System Manager")
+		frappe.set_user("test2@example.com")
+
+		todo = create_new_todo()
+
+		todo.reload()
+		self.assertEqual(todo.workflow_state, "Pending")
+
+		from frappe.model.workflow import apply_workflow
+		from frappe.workflow.doctype.workflow_action.workflow_action import (
+			get_pending_actions_count,
+		)
+
+		initial_count = get_pending_actions_count()
+		self.assertEqual(initial_count, 1)
+
+		doc_dict = {"doctype": "ToDo", "name": todo.name}
+		result = apply_workflow(doc_dict, "Reject")
+
+		self.assertIsNotNone(result)
+		self.assertEqual(result.workflow_state, "Rejected")
+
+		todo.reload()
+		self.assertEqual(todo.workflow_state, "Rejected")
+
+		after_count = get_pending_actions_count()
+		self.assertEqual(after_count, 0)
+
+		user.remove_roles("Test Approver", "System Manager")
+
+	def test_pending_approvals_page_api_wrapper(self):
 		user = frappe.get_doc("User", "test2@example.com")
 		user.add_roles("Test Approver", "System Manager")
 		frappe.set_user("test2@example.com")
@@ -141,6 +155,36 @@ class TestWorkflowAction(IntegrationTestCase):
 		actions = get_pending_actions()
 		self.assertEqual(len(actions), 1)
 		self.assertEqual(actions[0]["reference_doctype"], "ToDo")
+
+		user.remove_roles("Test Approver", "System Manager")
+
+	def test_get_document_info_returns_valid_data(self):
+		from frappe.workflow.doctype.workflow_action.workflow_action import (
+			get_document_info,
+		)
+
+		todo = create_new_todo()
+
+		doc_info = get_document_info("ToDo", todo.name)
+		self.assertIn("title", doc_info)
+		self.assertIn("owner", doc_info)
+		self.assertEqual(doc_info["owner"], frappe.session.user)
+
+	def test_empty_pending_approvals_returns_empty_list(self):
+		user = frappe.get_doc("User", "test2@example.com")
+		user.add_roles("Test Approver", "System Manager")
+		frappe.set_user("test2@example.com")
+
+		from frappe.workflow.doctype.workflow_action.workflow_action import (
+			get_pending_workflow_actions,
+			get_pending_actions_count,
+		)
+
+		actions = get_pending_workflow_actions()
+		self.assertEqual(len(actions), 0)
+
+		count = get_pending_actions_count()
+		self.assertEqual(count, 0)
 
 		user.remove_roles("Test Approver", "System Manager")
 

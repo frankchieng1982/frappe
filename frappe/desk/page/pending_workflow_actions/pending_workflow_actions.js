@@ -21,6 +21,7 @@ class PendingApprovalsPage {
 		this.setup_page_actions();
 		this.render_loading_state();
 		this.load_pending_actions();
+		this.start_count_update();
 	}
 
 	setup_page_actions() {
@@ -31,6 +32,32 @@ class PendingApprovalsPage {
 		this.page.set_secondary_action(__("View All Workflow Actions"), () => {
 			frappe.set_route("List", "Workflow Action");
 		});
+	}
+
+	start_count_update() {
+		this.update_count();
+		this.countInterval = setInterval(() => {
+			this.update_count();
+		}, 30000);
+	}
+
+	update_count() {
+		frappe.call({
+			method: "frappe.workflow.doctype.workflow_action.workflow_action.get_pending_actions_count",
+			callback: (r) => {
+				if (r.message !== undefined) {
+					this.update_badge_count(r.message);
+				}
+			},
+		});
+	}
+
+	update_badge_count(count) {
+		if (count > 0) {
+			$(document).trigger("update_notification_count", {
+				"Workflow Action": count,
+			});
+		}
 	}
 
 	render_loading_state() {
@@ -137,6 +164,7 @@ class PendingApprovalsPage {
 			? frappe.datetime.prettyDate(item.creation)
 			: "";
 		const doc_owner = item.doc_owner || __("Unknown");
+		const card_id = `card-${item.reference_doctype}-${item.reference_name}`.replace(/[^a-zA-Z0-9-_]/g, "-");
 
 		let actions_html = "";
 		if (actions.length > 0) {
@@ -146,7 +174,8 @@ class PendingApprovalsPage {
 						`<button class="btn btn-sm btn-outline-primary mr-2 mb-1 action-btn"
 							data-doctype="${item.reference_doctype}"
 							data-docname="${item.reference_name}"
-							data-action="${a.action}">
+							data-action="${a.action}"
+							data-next-state="${a.next_state}">
 							${__(a.action)}
 						</button>`
 				)
@@ -155,6 +184,7 @@ class PendingApprovalsPage {
 
 		return `
 			<div class="approval-card card mb-3 shadow-sm"
+				id="${card_id}"
 				data-doctype="${item.reference_doctype}"
 				data-docname="${item.reference_name}">
 				<div class="card-body">
@@ -214,10 +244,12 @@ class PendingApprovalsPage {
 
 		this.wrapper.on("click", ".action-btn", function (e) {
 			e.preventDefault();
-			const doctype = $(this).data("doctype");
-			const docname = $(this).data("docname");
-			const action = $(this).data("action");
-			me.open_document_with_action(doctype, docname, action);
+			const $btn = $(this);
+			const doctype = $btn.data("doctype");
+			const docname = $btn.data("docname");
+			const action = $btn.data("action");
+			const nextState = $btn.data("next-state");
+			me.execute_workflow_action($btn, doctype, docname, action, nextState);
 		});
 
 		this.wrapper.on("click", ".approval-card", function (e) {
@@ -232,15 +264,77 @@ class PendingApprovalsPage {
 		frappe.set_route("Form", doctype, docname);
 	}
 
-	open_document_with_action(doctype, docname, action) {
-		frappe.set_route("Form", doctype, docname);
-		frappe.route_options = {
-			workflow_action: action,
-		};
+	execute_workflow_action($btn, doctype, docname, action, nextState) {
+		const me = this;
+		const cardId = `card-${doctype}-${docname}`.replace(/[^a-zA-Z0-9-_]/g, "-");
+		const $card = $(`#${cardId}`);
+
+		$btn.prop("disabled", true).addClass("btn-loading");
+		frappe.dom.freeze(__("Executing workflow action..."));
+
+		frappe.call({
+			method: "frappe.model.workflow.apply_workflow",
+			args: {
+				doc: {
+					doctype: doctype,
+					name: docname,
+				},
+				action: action,
+			},
+			callback: (r) => {
+				if (r.message) {
+					frappe.show_alert({
+						message: __("{0} action executed successfully", [__(action)]),
+						indicator: "green",
+					});
+
+					me.show_state_transition_animation($card, action, nextState);
+
+					setTimeout(() => {
+						me.refresh();
+						me.update_count();
+					}, 500);
+				}
+			},
+			error: (err) => {
+				$btn.prop("disabled", false).removeClass("btn-loading");
+				frappe.dom.unfreeze();
+				frappe.msgprint({
+					title: __("Error"),
+					indicator: "red",
+					message: err.message || __("Failed to execute workflow action"),
+				});
+			},
+		});
+	}
+
+	show_state_transition_animation($card, action, nextState) {
+		const $stateBadge = $card.find(".workflow-state");
+		const $actions = $card.find(".actions-row");
+
+		$card.addClass("card-success");
+		$stateBadge
+			.removeClass("badge-warning")
+			.addClass("badge-success")
+			.text(nextState || __("Completed"));
+		$actions.html(`
+			<div class="text-success">
+				<span class="fa fa-check-circle"></span>
+				${__("{0} action executed", [__(action)])}
+			</div>
+		`);
+
+		frappe.dom.unfreeze();
 	}
 
 	refresh() {
 		this.render_loading_state();
 		this.load_pending_actions();
+	}
+
+	destroy() {
+		if (this.countInterval) {
+			clearInterval(this.countInterval);
+		}
 	}
 }
